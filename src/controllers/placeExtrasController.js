@@ -1,5 +1,3 @@
-const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
@@ -10,8 +8,10 @@ const PlacePhoto = require('../models/PlacePhoto');
 const imageModeration = require('../services/imageModeration');
 const { haversineMeters, isTrusted, decidePhotoStatus, shouldAutoHide } = require('../services/photoPolicy');
 const reverseAddress = require('../services/reverseAddress');
+const photoStorage = require('../services/photoStorage');
 
-const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
+// 3 MB: JSON base64 ≈ 4 MB, nằm dưới giới hạn thân yêu cầu 4,5 MB của các nền tảng serverless như Vercel (app đã nén ảnh còn vài trăm KB).
+const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 const MAX_PHOTOS_PER_PLACE = 20;
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -30,7 +30,9 @@ const STATUS_MESSAGE = {
   pending: 'Ảnh đã được gửi và đang chờ duyệt — sẽ hiển thị công khai sau khi được duyệt.',
 };
 
-/// chờ duyệt. Chỉ ảnh `approved` mới vào Place.imageUrls (công khai)
+/// POST /api/places/:id/photos  { imageBase64, mimeType, lat?, lng? }  — người dùng đóng góp ảnh cho quán.
+/// Mỗi ảnh đi qua chính sách kiểm duyệt (services/photoPolicy.js): AI (tuỳ chọn) → có mặt tại quán / người dùng tin cậy → còn lại
+/// chờ duyệt. Chỉ ảnh `approved` mới vào Place.imageUrls (công khai). Ảnh lưu tại UPLOADS_DIR/places/<id>/, phục vụ qua /uploads.
 const uploadPhoto = asyncHandler(async (req, res) => {
   const { id } = req.params;
   if (!isObjectIdString(id)) throw ApiError.notFound('Không tìm thấy địa điểm.');
@@ -40,13 +42,13 @@ const uploadPhoto = asyncHandler(async (req, res) => {
   if (typeof imageBase64 !== 'string' || !imageBase64) throw ApiError.badRequest('Thiếu dữ liệu ảnh.');
   const buf = Buffer.from(imageBase64, 'base64');
   if (buf.length === 0 || !matchesMagic(buf, mimeType)) throw ApiError.badRequest('Tệp không phải ảnh hợp lệ.');
-  if (buf.length > MAX_PHOTO_BYTES) throw new ApiError(413, 'Ảnh quá lớn (tối đa 4 MB).');
+  if (buf.length > MAX_PHOTO_BYTES) throw new ApiError(413, 'Ảnh quá lớn (tối đa 3 MB).');
 
   const place = await Place.findById(id);
   if (!place) throw ApiError.notFound('Không tìm thấy địa điểm.');
   if ((place.imageUrls || []).filter(Boolean).length >= MAX_PHOTOS_PER_PLACE) throw new ApiError(409, 'Quán này đã đủ số lượng ảnh.');
 
-  // Khoảng cách người tải → quán 
+  // Khoảng cách người tải → quán (nếu app gửi vị trí). Chỉ dùng để quyết định duyệt, không lưu vị trí người dùng.
   const lat = toNumber(req.body.lat);
   const lng = toNumber(req.body.lng);
   const distanceMeters = lat !== null && lng !== null ? Math.round(haversineMeters(lat, lng, place.location.coordinates[1], place.location.coordinates[0])) : null;
@@ -62,7 +64,7 @@ const uploadPhoto = asyncHandler(async (req, res) => {
   });
 
   if (decision.status === 'rejected') {
-
+    // Không lưu file; chỉ ghi nhật ký để truy vết và tính vào độ tin cậy của người tải.
     await PlacePhoto.create({
       place: id,
       user: req.user._id,
@@ -74,11 +76,8 @@ const uploadPhoto = asyncHandler(async (req, res) => {
     throw new ApiError(422, decision.reason === 'unsafe' ? 'Ảnh có nội dung không phù hợp nên không được chấp nhận.' : 'Ảnh không giống ảnh món ăn hoặc không gian của một quán ăn.');
   }
 
-  const dir = path.join(env.uploadsDir, 'places', id);
-  fs.mkdirSync(dir, { recursive: true });
   const name = `${crypto.randomBytes(12).toString('hex')}.${ext}`;
-  fs.writeFileSync(path.join(dir, name), buf);
-  const url = `/uploads/places/${id}/${name}`;
+  const url = await photoStorage.save({ placeId: id, name, mimeType, buffer: buf });
 
   await PlacePhoto.create({
     place: id,
