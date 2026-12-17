@@ -9,7 +9,7 @@ const { summarizeReviews, DEFAULT_GLOBAL_MEAN } = require('../services/reviewSum
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
-// Điểm trung bình toàn hệ thống (C trong công thức Bayesian) — lưu tạm 60 giây; ít hơn 20 đánh giá thì dùng giá trị mặc định.
+// Điểm trung bình toàn hệ thống (C trong công thức Bayesian)
 let meanCache = { value: DEFAULT_GLOBAL_MEAN, at: 0 };
 async function globalMeanRating() {
   if (Date.now() - meanCache.at < 60000) return meanCache.value;

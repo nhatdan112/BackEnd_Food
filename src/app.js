@@ -5,8 +5,10 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 
+const photoStorage = require('./services/photoStorage');
 const env = require('./config/env');
 const routes = require('./routes');
+
 const {
   notFound,
   errorHandler,
@@ -53,12 +55,24 @@ app.use(
 // CORS
 // ======================================================
 
+const corsOrigins =
+  env.corsOrigin === '*'
+    ? true
+    : env.corsOrigin
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean);
+
 app.use(
   cors({
-    origin:
-      env.corsOrigin === '*'
-        ? true
-        : env.corsOrigin.split(',').map((s) => s.trim()),
+    origin: corsOrigins,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Request-ID',
+    ],
+    credentials: env.corsOrigin !== '*',
   })
 );
 
@@ -66,21 +80,18 @@ app.use(
 // BODY PARSER
 // ======================================================
 
-// Default JSON limit: 1 MB
 const jsonDefault = express.json({
   limit: '1mb',
 });
 
-// Photo upload JSON limit: 6 MB
 const jsonPhoto = express.json({
   limit: '6mb',
 });
 
-// Upload photo route uses larger JSON payload
 app.use((req, res, next) => {
-  const isPhotoUpload = /^\/api\/places\/[^/]+\/photos$/.test(
-    req.path
-  );
+  const isPhotoUpload =
+    req.method === 'POST' &&
+    /^\/api\/places\/[^/]+\/photos\/?$/.test(req.path);
 
   const parser = isPhotoUpload
     ? jsonPhoto
@@ -93,6 +104,13 @@ app.use((req, res, next) => {
 // STATIC FILES - USER UPLOADS
 // ======================================================
 
+// Dedicated photo serving endpoint
+app.get(
+  '/uploads/places/:placeId/:file',
+  photoStorage.serve
+);
+
+// Static upload directory
 app.use(
   '/uploads',
   express.static(env.uploadsDir, {
@@ -117,7 +135,7 @@ const apiLimiter = rateLimit({
       `[RATE LIMIT] ${req.method} ${req.originalUrl} - ${req.ip}`
     );
 
-    res.status(429).json({
+    return res.status(429).json({
       success: false,
       message: 'Quá nhiều yêu cầu. Vui lòng thử lại sau.',
     });

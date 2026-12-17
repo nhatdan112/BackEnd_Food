@@ -1,5 +1,8 @@
-require('dotenv').config();
 const path = require('path');
+require('dotenv').config({
+    path: path.resolve(__dirname, '../../.env')
+});
+
 
 // Đọc & kiểm tra biến môi trường một lần duy nhất khi khởi động server.
 function required(name, fallback) {

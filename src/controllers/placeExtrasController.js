@@ -30,9 +30,7 @@ const STATUS_MESSAGE = {
   pending: 'Ảnh đã được gửi và đang chờ duyệt — sẽ hiển thị công khai sau khi được duyệt.',
 };
 
-/// POST /api/places/:id/photos  { imageBase64, mimeType, lat?, lng? }  — người dùng đóng góp ảnh cho quán.
-/// Mỗi ảnh đi qua chính sách kiểm duyệt (services/photoPolicy.js): AI (tuỳ chọn) → có mặt tại quán / người dùng tin cậy → còn lại
-/// chờ duyệt. Chỉ ảnh `approved` mới vào Place.imageUrls (công khai). Ảnh lưu tại UPLOADS_DIR/places/<id>/, phục vụ qua /uploads.
+/// chờ duyệt. Chỉ ảnh `approved` mới vào Place.imageUrls (công khai)
 const uploadPhoto = asyncHandler(async (req, res) => {
   const { id } = req.params;
   if (!isObjectIdString(id)) throw ApiError.notFound('Không tìm thấy địa điểm.');
@@ -48,7 +46,7 @@ const uploadPhoto = asyncHandler(async (req, res) => {
   if (!place) throw ApiError.notFound('Không tìm thấy địa điểm.');
   if ((place.imageUrls || []).filter(Boolean).length >= MAX_PHOTOS_PER_PLACE) throw new ApiError(409, 'Quán này đã đủ số lượng ảnh.');
 
-  // Khoảng cách người tải → quán (nếu app gửi vị trí). Chỉ dùng để quyết định duyệt, không lưu vị trí người dùng.
+  // Khoảng cách người tải → quán 
   const lat = toNumber(req.body.lat);
   const lng = toNumber(req.body.lng);
   const distanceMeters = lat !== null && lng !== null ? Math.round(haversineMeters(lat, lng, place.location.coordinates[1], place.location.coordinates[0])) : null;
@@ -64,7 +62,7 @@ const uploadPhoto = asyncHandler(async (req, res) => {
   });
 
   if (decision.status === 'rejected') {
-    // Không lưu file; chỉ ghi nhật ký để truy vết và tính vào độ tin cậy của người tải.
+
     await PlacePhoto.create({
       place: id,
       user: req.user._id,
